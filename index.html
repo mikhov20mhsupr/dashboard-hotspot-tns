@@ -99,6 +99,13 @@ tbody tr:hover td{background:#f7f9f6}
 .gantt{font-size:12px}.gantt .gr{display:grid;grid-template-columns:200px 1fr 40px;gap:8px;align-items:center;margin:5px 0}
 .gantt .gt{position:relative;height:14px;background:var(--soft);border-radius:4px}.gantt .gt i{position:absolute;top:0;bottom:0;border-radius:4px}
 .gantt .gr .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mleg{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+.mchip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--br);border-radius:8px;padding:4px 9px;font-size:12px;background:#fff;cursor:pointer}
+.mchip input{margin:0;accent-color:#15803d}.mchip b{font-variant-numeric:tabular-nums}.mchip.zero{opacity:.55}
+.mbtns{display:inline-flex;gap:6px;margin-left:4px}.mbtns button{font:inherit;font-size:12px;border:1px solid var(--br);background:#fff;border-radius:8px;padding:4px 10px;cursor:pointer}.mbtns button:hover{background:#f1f5f9}
+.dlb{font:inherit;font-size:12px;font-weight:600;border-radius:8px;padding:4px 11px;cursor:pointer;border:1px solid}
+.dlb.pdf{color:#b91c1c;border-color:#fecaca;background:#fef2f2}.dlb.xls{color:#15803d;border-color:#bbf7d0;background:#f0fdf4}.dlb.shp{color:#1d4ed8;border-color:#bfdbfe;background:#eff6ff}.dlb:hover{filter:brightness(.96)}
+.dlnote{font-size:11.5px;color:#64748b}
 .chk{font-size:12px;color:var(--mu);display:inline-flex;align-items:center;gap:5px;margin-right:10px;cursor:pointer}
 footer{max-width:1320px;margin:0 auto;padding:6px 20px 30px;font-size:11.5px;color:var(--mu);line-height:1.6}
 .empty{color:var(--mu);font-size:13px;padding:20px 0;text-align:center}
@@ -139,11 +146,13 @@ footer{max-width:1320px;margin:0 auto;padding:6px 20px 30px;font-size:11.5px;col
 
   <section class="grid g21">
     <div class="card">
-      <div class="hd"><div><h2>Peta sebaran titik panas</h2><div class="sub">Batas resor TN Sebangau (SK.482/2025) · gulir untuk zoom, seret untuk geser</div></div>
-        <label class="chk"><input type="checkbox" id="kejLayer" checked>Lokasi kejadian (laporan KSDAE)</label><div class="seg" id="mapMode"><button data-m="pt" class="on">Titik</button><button data-m="grid">Kepadatan</button></div></div>
+      <div class="hd"><div><h2>Peta sebaran titik panas</h2><div class="sub">Simbol mengikuti legenda peta karhut-ksdae.com · batas resor SK.482/2025 · gulir untuk zoom, seret untuk geser</div></div>
+        <div class="seg" id="mapMode"><button data-m="pt" class="on">Titik</button><button data-m="grid">Kepadatan</button></div></div>
       <div id="mapwrap"><canvas id="map"></canvas>
         <div class="mapbtn"><button id="zin" title="Perbesar">+</button><button id="zout" title="Perkecil">−</button><button id="zfit" title="Tampilkan semua">⤢</button></div>
         <div class="maphint" id="maplegend"></div></div>
+      <div class="mleg" id="mapLeg"></div>
+      <div class="mleg" id="mapDl"></div>
     </div>
     <div class="card"><h2>Temuan utama</h2><div class="sub">Ringkasan otomatis sesuai filter aktif</div><ul class="ins" id="ins"></ul></div>
   </section>
@@ -459,22 +468,23 @@ function drawMap(rs){
   const dpr=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;if(cv.width!==w*dpr||cv.height!==h*dpr){cv.width=w*dpr;cv.height=h*dpr}
   if(!view)fit();ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);ctx.fillStyle="#f4f6f8";ctx.fillRect(0,0,w,h);
   const selR=F.resor>=0?D.resor[F.resor]:null;
-  DATA.polys.forEach(p=>{ctx.beginPath();p.rings.forEach(r=>r.forEach(([x,y],i)=>{const [a,b]=px(x,y);i?ctx.lineTo(a,b):ctx.moveTo(a,b)}));ctx.closePath();
-    ctx.fillStyle=selR&&p.resor!==selR?"#eceeea":(SPF[p.sptn]||"#dde8d6");ctx.fill("evenodd");ctx.strokeStyle="#5d7d66";ctx.lineWidth=selR===p.resor?2.2:1;ctx.stroke()});
-  if(mapMode==="grid"){
+  if(LAY.B)DATA.polys.forEach(p=>{ctx.beginPath();p.rings.forEach(r=>r.forEach(([x,y],i)=>{const [a,b]=px(x,y);i?ctx.lineTo(a,b):ctx.moveTo(a,b)}));ctx.closePath();
+    ctx.fillStyle=selR&&p.resor!==selR?"rgba(37,99,235,.03)":"rgba(37,99,235,.08)";ctx.fill("evenodd");ctx.strokeStyle="#2563eb";ctx.lineWidth=selR===p.resor?2.6:1.3;ctx.stroke()});
+  mapPts=[];
+  if(LAY.H&&mapMode==="grid"){
     const cell=0.025,g=new Map();rs.forEach(r=>{const k=Math.floor(r[11]/cell)+"_"+Math.floor(r[10]/cell);g.set(k,(g.get(k)||0)+1)});
     const mx=Math.max(1,...g.values());g.forEach((v,k)=>{const [i,j]=k.split("_").map(Number);const [x0,y0]=px(i*cell,(j+1)*cell),[x1,y1]=px((i+1)*cell,j*cell);
-      const t=Math.sqrt(v/mx);ctx.fillStyle=`rgba(${Math.round(250-60*t)},${Math.round(200-160*t)},${Math.round(60-30*t)},${0.25+0.7*t})`;ctx.fillRect(x0,y0,x1-x0,y1-y0)});
-    $("maplegend").innerHTML=`Kepadatan per sel ±2,8 km · maks ${fmt(mx)} titik/sel`;mapPts=[];
-  }else{
-    const r0=Math.max(1.6,Math.min(4,view.s/400));const order=["Low","Medium","High"];mapPts=[];
-    order.forEach(cf=>{ctx.fillStyle=CONFC[cf];ctx.globalAlpha=.72;rs.forEach(r=>{if(D.conf[r[3]]!==cf)return;const [x,y]=px(r[11],r[10]);if(x<-5||y<-5||x>w+5||y>h+5)return;ctx.beginPath();ctx.arc(x,y,r0,0,7);ctx.fill();mapPts.push([x,y,r])})});ctx.globalAlpha=1;
-    $("maplegend").innerHTML=`<span style="color:#9cc48f">■</span> SPTN I &nbsp;<span style="color:#93b7d1">■</span> SPTN II &nbsp;<span style="color:#d9c48c">■</span> SPTN III &nbsp;| <span style="color:#b8322a">●</span> High &nbsp;<span style="color:#ea8a2e">●</span> Medium &nbsp;<span style="color:#d3ad25">●</span> Low &nbsp;· ${fmt(rs.length)} titik`;
-  }
-  kejPts=[];if(KS&&$("kejLayer").checked){const KC={U:"#7a1f10",P:"#2f7a56",G:"#5f8fb4"};
-    KSK.forEach(k=>{const [x,y]=px(k[1],k[0]);if(x<-10||y<-10||x>w+10||y>h+10)return;const r=4+Math.sqrt(k[4])*0.55;
-      ctx.beginPath();ctx.moveTo(x,y-r);ctx.lineTo(x+r*.87,y+r*.5);ctx.lineTo(x-r*.87,y+r*.5);ctx.closePath();ctx.fillStyle=KC[k[5]]||"#7a1f10";ctx.globalAlpha=.85;ctx.fill();ctx.globalAlpha=1;ctx.strokeStyle="#fff";ctx.lineWidth=1.2;ctx.stroke();kejPts.push([x,y,k])});
-    $("maplegend").innerHTML+=` &nbsp;| <span style="color:#7a1f10">▲</span> kejadian dilaporkan (ukuran = luas)`}
+      const t=Math.sqrt(v/mx);ctx.fillStyle=`rgba(180,83,9,${0.15+0.8*t})`;ctx.fillRect(x0,y0,x1-x0,y1-y0)});
+    $("maplegend").innerHTML=`Kepadatan hotspot per sel ±2,8 km · maks ${fmt(mx)} titik/sel`;
+  }else if(LAY.H){
+    const r0=Math.max(1.8,Math.min(4,view.s/400));ctx.fillStyle=MLC.H;ctx.globalAlpha=.75;
+    rs.forEach(r=>{const [x,y]=px(r[11],r[10]);if(x<-5||y<-5||x>w+5||y>h+5)return;ctx.beginPath();ctx.arc(x,y,r0,0,7);ctx.fill();mapPts.push([x,y,r])});ctx.globalAlpha=1;
+    $("maplegend").innerHTML=`Hotspot ${fmt(rs.length)} titik · klik legenda di bawah peta untuk menampilkan/menyembunyikan lapisan`;
+  }else $("maplegend").innerHTML="Klik legenda di bawah peta untuk menampilkan/menyembunyikan lapisan";
+  kejPts=[];if(KS){
+    const vis=KSK.filter(k=>LAY[k[5]]).sort((a,b)=>(a[5]==="U")-(b[5]==="U"));
+    vis.forEach(k=>{const [x,y]=px(k[1],k[0]);if(x<-14||y<-14||x>w+14||y>h+14)return;
+      if(k[5]==="U")cone(x,y,13+Math.min(8,Math.sqrt(k[4])*0.45));else dot(x,y,6,MLC[k[5]]);kejPts.push([x,y,k])})}
   // labels
   const lab=new Map();DATA.polys.forEach(p=>{let sx=0,sy=0,k=0;p.rings[0].forEach(([x,y])=>{sx+=x;sy+=y;k++});const a=DATA.area[p.resor];const cur=lab.get(p.resor);const ar=p.rings[0].length;if(!cur||ar>cur.n)lab.set(p.resor,{x:sx/k,y:sy/k,n:ar})});
   ctx.font="600 11px Segoe UI,system-ui,sans-serif";ctx.textAlign="center";
@@ -483,7 +493,7 @@ function drawMap(rs){
   const km=view.s/111.32;let L=[1,2,5,10,20,50].find(v=>v*km>70)||50;ctx.fillStyle="#2b3a30";ctx.fillRect(w-20-L*km,h-22,L*km,3);ctx.textAlign="right";ctx.font="11px Segoe UI,sans-serif";ctx.fillText(L+" km",w-20,h-28);
   ctx.textAlign="center";ctx.font="700 13px Segoe UI";ctx.fillText("U",w-60,60);ctx.beginPath();ctx.moveTo(w-60,64);ctx.lineTo(w-66,80);ctx.lineTo(w-60,76);ctx.lineTo(w-54,80);ctx.closePath();ctx.fill();
 }
-let drag=null,CUR=[],kejPts=[];
+let drag=null,CUR=[],kejPts=[];const LAY={U:true,P:true,G:true,K:true,F:true,H:true,B:true};const MLC={U:"#dc2626",P:"#2563eb",G:"#f59e0b",K:"#9333ea",F:"#4b5563",H:"#b45309",B:"#2563eb"};
 cv.addEventListener("wheel",e=>{e.preventDefault();zoomAt(e.offsetX,e.offsetY,e.deltaY<0?1.25:0.8)},{passive:false});
 function zoomAt(x,y,f){const [lon,lat]=geo(x,y);view.s*=f;const [nx,ny]=px(lon,lat);view.cx+=(nx-x)/(KX*view.s);view.cy-=(ny-y)/view.s;drawMap(CUR)}
 cv.addEventListener("mousedown",e=>{drag={x:e.clientX,y:e.clientY,cx:view.cx,cy:view.cy};cv.classList.add("drag")});
@@ -501,7 +511,85 @@ cv.addEventListener("dblclick",e=>zoomAt(e.offsetX,e.offsetY,2));
 $("zin").onclick=()=>zoomAt(cv.clientWidth/2,cv.clientHeight/2,1.5);$("zout").onclick=()=>zoomAt(cv.clientWidth/2,cv.clientHeight/2,1/1.5);$("zfit").onclick=()=>{fit();drawMap(CUR)};
 $("mapMode").querySelectorAll("button").forEach(b=>b.onclick=()=>{mapMode=b.dataset.m;$("mapMode").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));drawMap(CUR)});
 addEventListener("resize",()=>{fit();drawMap(CUR)});
-$("kejLayer").onchange=()=>drawMap(CUR);
+function cone(x,y,s){const h=s,w=s*.86;ctx.save();ctx.beginPath();ctx.moveTo(x,y-h*.62);ctx.lineTo(x+w/2,y+h*.38);ctx.lineTo(x-w/2,y+h*.38);ctx.closePath();
+  ctx.fillStyle=MLC.U;ctx.fill();ctx.clip();ctx.fillStyle="#fff";[0.05,0.35].forEach(f=>{const yy=y-h*.62+h*(f+.18);ctx.fillRect(x-w,yy,w*2,h*.12)});ctx.restore();
+  ctx.beginPath();ctx.moveTo(x,y-h*.62);ctx.lineTo(x+w/2,y+h*.38);ctx.lineTo(x-w/2,y+h*.38);ctx.closePath();ctx.strokeStyle="#450a0a";ctx.lineWidth=1.1;ctx.stroke()}
+function dot(x,y,r,c){ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fillStyle=c;ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=1.8;ctx.stroke()}
+/* ===== Unduh data laporan (PDF / Excel / SHP) ===== */
+function expRows(){return (KS?ksFiltered():[]).filter(t=>LAY[t[1]]).slice().sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0)}
+function expInfo(){const n=expRows().length,nc=expRows().filter(t=>t[2]!=null).length;
+  $("mapDl").innerHTML=`<b style="font-size:12px;margin-right:4px">Unduh data laporan:</b><button class="dlb pdf" data-f="pdf">⬇ PDF</button><button class="dlb xls" data-f="xlsx">⬇ Excel</button><button class="dlb shp" data-f="shp">⬇ SHP</button><span class="dlnote">(${fmt(n)} laporan sesuai filter &amp; legenda saat ini${nc<n?` · ${fmt(n-nc)} tanpa koordinat tidak masuk SHP`:""})</span>`;
+  $("mapDl").querySelectorAll("button").forEach(b=>b.onclick=()=>{const f=b.dataset.f;if(!expRows().length){alert("Tidak ada laporan sesuai filter & legenda saat ini.");return}f==="pdf"?expPDF():f==="xlsx"?expXLSX():expSHP()})}
+const EXPH=["No","Tanggal","Status","Latitude","Longitude","Luas (ha)","Resor","SPTN"];
+function expTab(){return expRows().map((t,i)=>[i+1,t[0],KSST[t[1]]||t[1],t[2],t[3],t[4],t[5]||"",t[6]||""])}
+function expName(ext){const p=[];if(F.bulan>=0)p.push(BLF[F.bulan]);if(F.sptn>=0)p.push(D.sptn[F.sptn]);if(F.resor>=0)p.push(D.resor[F.resor]);
+  return ("Laporan_Karhut_TN_Sebangau_2026"+(p.length?"_"+p.join("_"):"")).replace(/[^\w\-]+/g,"_")+"."+ext}
+function saveBlob(b,n){const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=n;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500)}
+const CRCT=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(u){let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=CRCT[(c^u[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0}
+function zipStore(files){const enc=new TextEncoder(),parts=[],cd=[];let off=0;
+  files.forEach(f=>{const nm=enc.encode(f.name),d=typeof f.data==="string"?enc.encode(f.data):f.data,crc=crc32(d);
+    const h=new DataView(new ArrayBuffer(30));h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(8,0,true);h.setUint16(10,0,true);h.setUint16(12,33,true);
+    h.setUint32(14,crc,true);h.setUint32(18,d.length,true);h.setUint32(22,d.length,true);h.setUint16(26,nm.length,true);h.setUint16(28,0,true);parts.push(h.buffer,nm,d);
+    const c=new DataView(new ArrayBuffer(46));c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(10,0,true);c.setUint16(12,0,true);c.setUint16(14,33,true);
+    c.setUint32(16,crc,true);c.setUint32(20,d.length,true);c.setUint32(24,d.length,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);cd.push(c.buffer,nm);off+=30+nm.length+d.length});
+  const cdl=cd.reduce((s,x)=>s+(x.byteLength||x.length),0),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cdl,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...cd,e.buffer],{type:"application/zip"})}
+const xesc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+function expXLSX(){const rows=[EXPH,...expTab()];
+  const cell=(v,s)=>v==null||v===""?`<c${s?` s="${s}"`:""}/>`:typeof v==="number"?`<c${s?` s="${s}"`:""}><v>${v}</v></c>`:`<c t="inlineStr"${s?` s="${s}"`:""}><is><t>${xesc(v)}</t></is></c>`;
+  const info=[["Laporan penanganan karhut Balai TN Sebangau 2026 (sumber: aplikasi Laporan Harian Penanganan Karhut KSDAE, diambil "+(KS.diambil||"")+")"],["Filter: "+$("ksFil").innerText.replace(/^Filter aktif:\s*/,"")+" · legenda: "+Object.keys(KSST).filter(k=>LAY[k]).map(k=>KSST[k]).join(", ")],[]];
+  const all=[...info,...rows],hdr=info.length;
+  const sd=all.map((r,i)=>`<row r="${i+1}">${r.map(v=>cell(v,i===hdr?1:0)).join("")}</row>`).join("");
+  const ws=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="${hdr+1}" topLeftCell="A${hdr+2}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="6" customWidth="1"/><col min="2" max="2" width="12" customWidth="1"/><col min="3" max="3" width="20" customWidth="1"/><col min="4" max="5" width="12" customWidth="1"/><col min="6" max="6" width="10" customWidth="1"/><col min="7" max="8" width="18" customWidth="1"/></cols><sheetData>${sd}</sheetData><autoFilter ref="A${hdr+1}:H${all.length}"/></worksheet>`;
+  const st=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF7A1F10"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const blob=zipStore([
+    {name:"[Content_Types].xml",data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`},
+    {name:"_rels/.rels",data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`},
+    {name:"xl/workbook.xml",data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Laporan Karhut" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'Laporan Karhut'!$A$${hdr+1}:$H$${all.length}</definedName></definedNames></workbook>`},
+    {name:"xl/_rels/workbook.xml.rels",data:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`},
+    {name:"xl/worksheets/sheet1.xml",data:ws},{name:"xl/styles.xml",data:st}]);
+  saveBlob(new Blob([blob],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),expName("xlsx"))}
+function expSHP(){const R=expTab().filter(r=>r[3]!=null),n=R.length;if(!n){alert("Tidak ada laporan berkoordinat sesuai filter.");return}
+  const xs=R.map(r=>r[4]),ys=R.map(r=>r[3]),bb=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
+  const hdr=(dv,len)=>{dv.setInt32(0,9994,false);dv.setInt32(24,len,false);dv.setInt32(28,1000,true);dv.setInt32(32,1,true);bb.forEach((v,i)=>dv.setFloat64(36+i*8,v,true))};
+  const shp=new DataView(new ArrayBuffer(100+n*28)),shx=new DataView(new ArrayBuffer(100+n*8));hdr(shp,50+n*14);hdr(shx,50+n*4);
+  R.forEach((r,i)=>{const o=100+i*28;shp.setInt32(o,i+1,false);shp.setInt32(o+4,10,false);shp.setInt32(o+8,1,true);shp.setFloat64(o+12,r[4],true);shp.setFloat64(o+20,r[3],true);
+    shx.setInt32(100+i*8,o/2,false);shx.setInt32(104+i*8,10,false)});
+  const FD=[["NO","N",6,0],["TANGGAL","C",10,0],["STATUS","C",20,0],["LAT","N",12,6],["LON","N",12,6],["LUAS_HA","N",10,2],["RESOR","C",25,0],["SPTN","C",20,0]];
+  const rl=1+FD.reduce((s,f)=>s+f[2],0),hl=32+32*FD.length+1,dbf=new Uint8Array(hl+rl*n+1),dv=new DataView(dbf.buffer),d=new Date();
+  dbf[0]=3;dbf[1]=d.getFullYear()-1900;dbf[2]=d.getMonth()+1;dbf[3]=d.getDate();dv.setUint32(4,n,true);dv.setUint16(8,hl,true);dv.setUint16(10,rl,true);
+  FD.forEach((f,i)=>{const o=32+i*32;for(let k=0;k<f[0].length;k++)dbf[o+k]=f[0].charCodeAt(k);dbf[o+11]=f[1].charCodeAt(0);dbf[o+16]=f[2];dbf[o+17]=f[3]});dbf[hl-1]=0x0D;
+  const asc=s=>String(s).normalize("NFD").replace(/[^\x20-\x7e]/g,"");
+  R.forEach((r,i)=>{let o=hl+i*rl;dbf[o++]=0x20;const vals=[r[0],r[1],r[2],r[3],r[4],r[5],r[6],r[7]];
+    FD.forEach((f,j)=>{let s=f[1]==="N"?(vals[j]==null?"":Number(vals[j]).toFixed(f[3])).padStart(f[2]).slice(-f[2]):asc(vals[j]).padEnd(f[2]).slice(0,f[2]);for(let k=0;k<f[2];k++)dbf[o+k]=s.charCodeAt(k);o+=f[2]})});
+  dbf[dbf.length-1]=0x1A;
+  const prj='GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]';
+  const base=expName("shp").replace(/\.shp$/,"");
+  saveBlob(zipStore([{name:base+".shp",data:new Uint8Array(shp.buffer)},{name:base+".shx",data:new Uint8Array(shx.buffer)},{name:base+".dbf",data:dbf},{name:base+".prj",data:prj},{name:base+".cpg",data:"UTF-8"}]),base+"_SHP.zip")}
+function expPDF(){const R=expTab(),img=cv.toDataURL("image/png"),fl=$("ksFil").innerText.replace(/^Filter aktif:\s*/,""),lg=Object.keys(KSST).filter(k=>LAY[k]).map(k=>KSST[k]).join(", ");
+  const sum={};R.forEach(r=>sum[r[2]]=(sum[r[2]]||0)+1);const luas=R.reduce((s,r)=>s+(+r[5]||0),0);
+  const w=window.open("","_blank");if(!w){alert("Jendela cetak diblokir browser. Izinkan pop-up untuk halaman ini lalu coba lagi.");return}
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${expName("pdf").replace(/\.pdf$/,"")}</title><style>
+  @page{size:A4;margin:12mm}body{font:11px/1.4 "Segoe UI",Arial,sans-serif;color:#1e293b;margin:0}h1{font-size:16px;margin:0 0 2px;color:#7a1f10}.m{color:#64748b;margin-bottom:8px}
+  .s{display:flex;gap:8px;margin:6px 0 10px}.s div{border:1px solid #e2e8f0;border-radius:6px;padding:5px 9px}.s b{display:block;font-size:14px}
+  img{display:block;width:100%;max-height:120mm;object-fit:contain;background:#f4f6f8;border:1px solid #e2e8f0;border-radius:6px;margin-bottom:10px}table{width:100%;border-collapse:collapse}th{background:#7a1f10;color:#fff;text-align:left;padding:4px 5px;font-size:10px}
+  td{padding:3px 5px;border-bottom:1px solid #e2e8f0;font-size:10px}td.n{text-align:right;font-variant-numeric:tabular-nums}tr{page-break-inside:avoid}thead{display:table-header-group}.f{margin-top:8px;color:#94a3b8;font-size:9px}</style></head><body>
+  <h1>Laporan Penanganan Karhut Balai TN Sebangau 2026</h1><div class="m">Filter: ${xesc(fl)} · Legenda: ${xesc(lg)} · Sumber: aplikasi Laporan Harian Penanganan Karhut KSDAE (diambil ${xesc(KS.diambil||"")})</div>
+  <div class="s"><div>Laporan<b>${fmt(R.length)}</b></div>${Object.entries(sum).map(([k,v])=>`<div>${xesc(k)}<b>${fmt(v)}</b></div>`).join("")}<div>Jumlah luas tercatat<b>${fmt(Math.round(luas*10)/10)} ha</b></div></div>
+  <img src="${img}"><table><thead><tr>${EXPH.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${R.map(r=>`<tr>${r.map((v,i)=>`<td class="${[0,3,4,5].includes(i)?"n":""}">${v==null?"–":i===5?String(v).replace(".",","):xesc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table>
+  <div class="f">Dicetak dari Dashboard Titik Panas TN Sebangau 2026 · ${new Date().toLocaleString("id-ID")}</div>
+  <script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body></html>`);w.document.close()}
+
+function mapLegend(rs){
+  const tt=KS?ksFiltered():[];const c={U:0,P:0,G:0,K:0,F:0};tt.forEach(t=>c[t[1]]=(c[t[1]]||0)+1);
+  const items=[["U","▲","Upaya Pemadaman",c.U],["P","●","Sudah Padam",c.P],["G","●","Proses Groundcheck",c.G],["K","●","Perlu Konfirmasi",c.K],["F","●","False Hotspot",c.F],["H","●","Hotspot",rs.length],["B","▭","Batas Kawasan",null]];
+  $("mapLeg").innerHTML=`<b style="font-size:12px;margin-right:4px">Legenda:</b>`+items.map(([k,s,n,v])=>`<label class="mchip${v===0?" zero":""}" data-tip="${k==="H"?"Hotspot satelit TN Sebangau (sesuai filter)":k==="B"?"Batas resor TN Sebangau SK.482/2025":"Jumlah titik laporan berstatus "+n+" (sesuai filter)"}"><input type="checkbox" data-k="${k}" ${LAY[k]?"checked":""}><span style="color:${MLC[k]};font-size:${k==="B"?14:12}px">${s}</span>${n}${v!=null?` <b>${fmt(v)}</b>`:""}</label>`).join("")+
+    `<span class="mbtns"><button data-a="1">Tampilkan semua</button><button data-a="0">Sembunyikan semua</button></span>`;
+  $("mapLeg").querySelectorAll("input").forEach(i=>i.onchange=()=>{LAY[i.dataset.k]=i.checked;drawMap(CUR);expInfo()});
+  $("mapLeg").querySelectorAll("button").forEach(b=>b.onclick=()=>{Object.keys(LAY).forEach(k=>LAY[k]=b.dataset.a==="1");mapLegend(CUR);drawMap(CUR)});
+  expInfo();
+}
 
 
 /* ---------- laporan KSDAE (snapshot, ikut filter Bulan/SPTN/Resor) ---------- */
@@ -600,7 +688,7 @@ function ksDynamic(rs){
 /* ---------- render ---------- */
 function render(){
   const rs=filtered();CUR=rs;const n=rs.length;
-  ksDynamic(rs);
+  ksDynamic(rs);mapLegend(rs);
   kpis(rs);dailyChart(rs);monthChart(rs);cumChart(rs);hourChart(rs);drawMap(rs);insights(rs);
   hbars($("cResor"),dimBars(rs,4,"resor").map(x=>{const a=DATA.area[x.n];return {...x,s:a?(x.v/a*10000).toLocaleString("id-ID",{maximumFractionDigits:1})+"/10rb ha":"",t:a?`Luas ${fmt(Math.round(a))} ha`:""}}),{total:n,click:k=>setF("resor",k)});
   hbars($("cSptn"),dimBars(rs,5,"sptn").map(x=>({...x,c:SPTNC[x.n]})),{total:n,click:k=>setF("sptn",k)});
