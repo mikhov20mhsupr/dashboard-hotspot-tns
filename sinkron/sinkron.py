@@ -240,6 +240,19 @@ def cari_grup(tok):
                 json.dump(st, open(STF, "w"))
                 print("Grup Telegram ditemukan dan disimpan.")
                 return str(c["id"])
+    grup = {}
+    for u in upd:
+        for k in ("my_chat_member", "message", "chat_member"):
+            c = (u.get(k) or {}).get("chat") or {}
+            if c.get("type") in ("group", "supergroup"):
+                grup[c["id"]] = c.get("title")
+    print(f"Pembaruan bot: {len(upd)}, grup terlihat: {list(grup.values())}")
+    if len(grup) == 1:  # hanya satu grup: pakai grup itu
+        cid = next(iter(grup))
+        st["tg_chat"] = cid
+        json.dump(st, open(STF, "w"))
+        print("Satu-satunya grup dipakai dan disimpan.")
+        return str(cid)
     print("Grup Telegram belum ditemukan. Keluarkan lalu masukkan lagi bot ke grup.")
     return ""
 
