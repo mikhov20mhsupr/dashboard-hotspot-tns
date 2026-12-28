@@ -11,6 +11,9 @@ on:
       uji_telegram:
         description: "Kirim pesan uji ke grup Telegram (ya/tidak)"
         default: "tidak"
+      uji_gagal:
+        description: "Uji peringatan gagal: hentikan sinkron dengan sengaja (ya/tidak)"
+        default: "tidak"
 permissions:
   contents: write
 concurrency:
@@ -34,6 +37,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           if [ -z "$KUNCI_KONTEN" ]; then echo "Rahasia KUNCI_KONTEN belum diisi"; exit 1; fi
+          if [ "${{ github.event.inputs.uji_gagal }}" = "ya" ]; then echo "Uji: sinkron sengaja dihentikan"; exit 1; fi
           OPSI=""
           if [ "${{ github.event.inputs.penuh }}" = "ya" ]; then OPSI="--penuh --paksa"; fi
           if [ "${{ github.event.inputs.uji_telegram }}" = "ya" ]; then OPSI="$OPSI --uji-telegram"; fi
@@ -47,3 +51,29 @@ jobs:
           git commit -m "Sinkron SiPongi $(TZ=Asia/Jakarta date '+%Y-%m-%d %H:%M') WIB"
           for i in 1 2 3 4; do git push && exit 0; sleep $((i*10)); git pull --rebase; done
           exit 1
+      - name: Kabari Telegram bila sinkron gagal
+        if: failure()
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          UJI: ${{ github.event.inputs.uji_gagal }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, urllib.parse, urllib.request
+          tok = os.environ.get("TELEGRAM_TOKEN", "").strip()
+          chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+          if not chat and os.path.exists("sinkron/status.json"):
+              chat = str(json.load(open("sinkron/status.json")).get("tg_chat", ""))
+          if not tok or not chat:
+              raise SystemExit("Telegram belum disetel")
+          w = dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).strftime("%d/%m/%Y %H:%M")
+          uji = "[UJI] " if os.environ.get("UJI") == "ya" else ""
+          teks = (f"{uji}PERHATIAN: sinkron dashboard titik panas TN Sebangau GAGAL pada {w} WIB.\n"
+                  "Data di dashboard dan peringatan titik baru mungkin tertinggal sampai sinkron berikutnya berhasil (dicoba lagi tiap 3 jam).\n"
+                  "Sementara itu pantau langsung di https://sipongi.gakkum.kehutanan.go.id/\n"
+                  f"Catatan error: {os.environ['RUN_URL']}")
+          body = urllib.parse.urlencode({"chat_id": chat, "text": teks, "disable_web_page_preview": "true"}).encode()
+          urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{tok}/sendMessage", data=body), timeout=30).read()
+          print("Peringatan gagal terkirim")
+          PY
