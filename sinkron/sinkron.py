@@ -1,0 +1,238 @@
+"""Sinkron titik panas SiPongi ke Dashboard Titik Panas TN Sebangau.
+
+Langkah:
+ 1. buka bahan.enc (template, data KSDAE, luas terbakar, batas resor, zonasi, pos jaga)
+ 2. ambil titik panas Kalimantan Tengah dari SiPongi (satelit NASA MODIS, SNPP, NOAA20, NOAA21)
+    untuk 10 hari terakhir (seluruh tahun bila belum ada simpanan), simpan yang masuk batas resor TNS
+ 3. isi resor, SPTN, zona, pos/kantor resor terdekat, jarak, status laporan KSDAE
+ 4. bangun dashboard lalu enkripsi menjadi index.html
+
+Kunci konten dibaca dari variabel lingkungan KUNCI_KONTEN (base64, rahasia GitHub)
+atau dari berkas yang ditunjuk KUNCI_FILE.
+Pilihan: --penuh (ambil ulang seluruh tahun), --paksa (tulis index.html walau data sama).
+"""
+import base64, datetime as dt, gzip, hashlib, io, json, os, secrets, sys, time, urllib.parse, urllib.request, zipfile
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from shapely.geometry import Point, shape
+from shapely.prepared import prep
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+TAHUN = int(os.environ.get("TAHUN", "2026"))
+WIB = dt.timezone(dt.timedelta(hours=7))
+API = "https://opsroom.sipongidata.my.id/api/opsroom/indoHotspot"
+SAT = ["NASA-MODIS", "NASA-SNPP", "NASA-NOAA20", "NASA-NOAA21"]
+PROV_KALTENG = "13"
+ITER = 600_000
+
+K = base64.b64decode(os.environ["KUNCI_KONTEN"]) if os.environ.get("KUNCI_KONTEN") else open(os.environ["KUNCI_FILE"], "rb").read()
+assert len(K) == 32, "kunci konten harus 32 byte"
+enc = lambda b: (lambda iv: iv + AESGCM(K).encrypt(iv, b, None))(secrets.token_bytes(12))
+dec = lambda b: AESGCM(K).decrypt(b[:12], b[12:], None)
+
+# ---------- 1. bahan ----------
+Z = zipfile.ZipFile(io.BytesIO(dec(open(os.path.join(HERE, "bahan.enc"), "rb").read())))
+txt = lambda n: Z.read(n).decode("utf-8")
+GEO = json.loads(txt("geo.json"))
+RES = [(prep(shape(g["geom"])), g["resor"], g["sptn"]) for g in GEO["resor"]]
+ZON = [(prep(shape(g["geom"])), g["zona"]) for g in GEO["zona"]]
+
+
+def in_resor(lon, lat):
+    p = Point(lon, lat)
+    return next(((n, s) for g, n, s in RES if g.contains(p)), None)
+
+
+# ---------- 2. ambil SiPongi ----------
+def ambil(a, b):
+    q = [("wilayah", "IN"), ("filterperiode", "true"), ("from", a.isoformat()), ("to", b.isoformat()), ("late", "custom")] \
+        + [("satelit[]", s) for s in SAT] + [("confidence[]", c) for c in ("low", "medium", "high")] \
+        + [("provinsi", PROV_KALTENG), ("kabkota", "")]
+    req = urllib.request.Request(API + "?" + urllib.parse.urlencode(q), headers={
+        "User-Agent": "Mozilla/5.0 (sinkron dashboard TN Sebangau)", "Referer": "https://sipongi.gakkum.kehutanan.go.id/",
+        "Accept-Encoding": "gzip"})
+    raw = urllib.request.urlopen(req, timeout=180).read()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    return json.loads(raw)["features"]
+
+
+def ambil_aman(a, b, coba=3):
+    for i in range(coba):
+        try:
+            time.sleep(1)
+            return ambil(a, b)
+        except Exception as e:
+            err = e
+            time.sleep(5 * (i + 1))
+    if a < b:  # rentang terlalu besar: belah dua
+        m = a + (b - a) // 2
+        return ambil_aman(a, m) + ambil_aman(m + dt.timedelta(1), b)
+    raise RuntimeError(f"Gagal mengambil SiPongi {a}: {err}")
+
+
+CACHEF = os.path.join(HERE, "hotspot.enc")
+lama = json.loads(dec(open(CACHEF, "rb").read())) if os.path.exists(CACHEF) else []
+hari_ini = dt.datetime.now(WIB).date()
+akhir = min(hari_ini, dt.date(TAHUN, 12, 31))
+awal = dt.date(TAHUN, 1, 1) if (not lama or "--penuh" in sys.argv) else max(dt.date(TAHUN, 1, 1), akhir - dt.timedelta(10))
+baru, d = [], awal
+while d <= akhir:
+    e = min(d + dt.timedelta(6), akhir)
+    for f in ambil_aman(d, e):
+        lon, lat = f["geometry"]["coordinates"]
+        if not in_resor(lon, lat):
+            continue
+        p = f["properties"]
+        t = dt.datetime.strptime(p["date_hotspot_ori"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc).astimezone(WIB)
+        if t.year != TAHUN:
+            continue
+        baru.append([t.strftime("%Y-%m-%d %H:%M"), p["sumber"], (p.get("confidence_level") or "").lower(),
+                     round(lat, 5), round(lon, 5), p.get("kabkota") or "", p.get("kecamatan") or "", p.get("desa") or ""])
+    d = e + dt.timedelta(1)
+batas = awal.isoformat()
+semua = [x for x in lama if x[0][:10] < batas] + baru
+uniq = {}
+for x in semua:
+    uniq[(x[0], x[1], x[3], x[4])] = x
+semua = sorted(uniq.values(), key=lambda x: (x[0], x[1], x[3], x[4]))
+berubah = json.dumps(semua) != json.dumps(sorted(lama, key=lambda x: (x[0], x[1], x[3], x[4])))
+print(f"SiPongi {awal}..{akhir}: {len(baru)} titik baru diambil, total {len(semua)} titik di TNS, berubah={berubah}")
+
+# ---------- 3. atribut tambahan ----------
+start = dt.date(TAHUN, 1, 1)
+dims = {k: [] for k in ["sat", "conf", "resor", "sptn", "zona", "kab", "kec", "desa", "pos"]}
+
+
+def idx(k, v):
+    L = dims[k]
+    if v not in L:
+        L.append(v)
+    return L.index(v)
+
+
+def clean(s, pre=()):
+    s = (str(s).strip() if s is not None else "")
+    for p_ in pre:
+        if s.lower().startswith(p_.lower()):
+            s = s[len(p_):].strip()
+    return s or "Tidak tercatat"
+
+
+KSD = json.loads(txt("karhut_ksdae.json"))
+LAP = [(dt.date.fromisoformat(t[0]), t[2], t[3]) for t in KSD.get("tit", []) if t[2] is not None]
+km = lambda la1, lo1, la2, lo2: (((lo1 - lo2) * 111.32 * 0.9994) ** 2 + ((la1 - la2) * 110.57) ** 2) ** .5
+recs, ext = [], []
+for w, sumber, conf, lat, lon, kab, kec, desa in semua:
+    d = dt.date.fromisoformat(w[:10])
+    resor, sptn = in_resor(lon, lat)
+    pt = Point(lon, lat)
+    zona = next((n for g, n in ZON if g.contains(pt)), "Di luar kawasan")
+    pos = min(GEO["pos"], key=lambda q: km(lat, lon, q["lat"], q["lon"]))
+    lapor = any(abs((d - ld).days) <= 1 and km(lat, lon, la, lo) <= 3 for ld, la, lo in LAP)
+    recs.append([(d - start).days, int(w[11:13]), idx("sat", sumber.replace("NASA-", "")), idx("conf", conf.capitalize() or "Tidak tercatat"),
+                 idx("resor", clean(resor, ("Resor",))), idx("sptn", clean(sptn)), idx("zona", zona),
+                 idx("kab", clean(kab).title().replace("Kota Palangkaraya", "Kota Palangka Raya")),
+                 idx("kec", clean(kec)), idx("desa", clean(desa, ("Kelurahan",))), lat, lon])
+    ext.append([idx("pos", pos["nama"]), round(km(lat, lon, pos["lat"], pos["lon"]), 1), 1 if lapor else 0, w[11:16]])
+
+# ---------- 4. bangun dashboard (sama dengan build.py di laptop) ----------
+def dp(pts, eps):
+    if len(pts) < 3:
+        return pts
+    (x1, y1), (x2, y2) = pts[0], pts[-1]
+    dx, dy = x2 - x1, y2 - y1
+    n = (dx * dx + dy * dy) ** .5 or 1e-12
+    dmax, im = 0, 0
+    for i in range(1, len(pts) - 1):
+        x, y = pts[i]
+        dd = abs(dy * x - dx * y + x2 * y1 - y2 * x1) / n
+        if dd > dmax:
+            dmax, im = dd, i
+    if dmax > eps:
+        return dp(pts[:im + 1], eps)[:-1] + dp(pts[im:], eps)
+    return [pts[0], pts[-1]]
+
+
+sys.setrecursionlimit(10000)
+polys, area = [], {}
+for g in GEO["resor"]:
+    area[g["resor"]] = area.get(g["resor"], 0) + g["luas"]
+    rr = []
+    for pts in g["rings"]:
+        pts = [tuple(p_) for p_ in pts]
+        far = max(range(len(pts)), key=lambda i: (pts[i][0] - pts[0][0]) ** 2 + (pts[i][1] - pts[0][1]) ** 2)
+        ring = dp(pts[:far + 1], 0.0004)[:-1] + dp(pts[far:], 0.0004)
+        rr.append([[round(x, 5), round(y, 5)] for x, y in ring])
+    polys.append({"resor": g["resor"], "sptn": g["sptn"], "rings": rr})
+
+
+def _pip(x, y, ring):
+    ins = False
+    for i in range(len(ring)):
+        x1, y1 = ring[i - 1]; x2, y2 = ring[i]
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            ins = not ins
+    return ins
+
+
+_full = [(g["resor"], g["sptn"], g["rings"]) for g in GEO["resor"]]
+
+
+def locate(lat, lon):
+    for name, sp, rings in _full:
+        if sum(_pip(lon, lat, r) for r in rings) % 2 == 1:
+            return name, sp, 0
+    best = (9, None, None)
+    for name, sp, rings in _full:
+        for r in rings:
+            for px_, py_ in r[::3]:
+                dd = ((px_ - lon) * 0.9994) ** 2 + (py_ - lat) ** 2
+                if dd < best[0]:
+                    best = (dd, name, sp)
+    k_ = best[0] ** .5 * 111.3
+    return (best[1], best[2], round(k_, 1)) if k_ <= 3 else ("Luar kawasan", "Luar kawasan", round(k_, 1))
+
+
+if KSD and KSD.get("tit"):
+    for t in KSD["tit"]:
+        if t[2] is not None:
+            r_, s_, d_ = locate(t[2], t[3]); t[5:] = [r_, s_, d_]
+        else:
+            t[5:] = ["Tanpa koordinat", "Tanpa koordinat", None]
+    _det = json.loads(txt("karhut_ksdae_detail.json"))
+    _cnt = {}
+    for t in KSD["tit"]:
+        _cnt[t[0]] = _cnt.get(t[0], 0) + 1
+        if len(t) < 9: t.append(_cnt[t[0]])
+        else: t[8] = _cnt[t[0]]
+    KSD["det"] = {"diambil": _det.get("diambil"), "day": _det["day"],
+                  "ov": {f"{x[0]}|{x[1]}": x[5] for x in _det["tit"] if x[5]},
+                  "tl": {f"{x[0]}|{x[1]}": x[3] for x in _det["tit"]}}
+
+STATF = os.path.join(HERE, "status.json")
+stat = json.load(open(STATF)) if os.path.exists(STATF) else {}
+now = dt.datetime.now(WIB)
+last_write = stat.get("ditulis")
+heartbeat = not last_write or (now - dt.datetime.fromisoformat(last_write)).days >= 7
+if not (berubah or "--paksa" in sys.argv or heartbeat or not os.path.exists(CACHEF)):
+    print("Tidak ada titik baru. index.html tidak diubah.")
+    sys.exit(0)
+
+data = {"start": start.isoformat(), "dims": dims, "recs": recs, "ext": ext, "polys": polys,
+        "area": {k: round(v, 1) for k, v in area.items()}, "source": "SiPongi", "ksdae": KSD,
+        "burn": json.loads(txt("luas_terbakar.json")), "built": now.isoformat(timespec="minutes")}
+html = txt("template.html").replace("/*__DATA__*/null", json.dumps(data, separators=(",", ":"))).replace("/*__CSV_URL__*/", "")
+if os.environ.get("POLOS_OUT"):
+    open(os.environ["POLOS_OUT"], "w", encoding="utf-8").write(html)
+
+users = json.loads(txt("akun_dashboard.json"))
+iv = secrets.token_bytes(12)
+ct = AESGCM(K).encrypt(iv, html.encode("utf-8"), None)
+b64 = lambda b: base64.b64encode(b).decode()
+page = txt("login_template.html").replace("/*__USERS__*/{}", json.dumps(users)).replace("/*__ITER__*/0", str(ITER)) \
+    .replace("__IV__", b64(iv)).replace("__CT__", b64(ct))
+open(os.environ.get("INDEX_OUT", os.path.join(ROOT, "index.html")), "w", encoding="utf-8").write(page)
+open(CACHEF, "wb").write(enc(json.dumps(semua, separators=(",", ":")).encode()))
+json.dump({"ditulis": now.isoformat(timespec="minutes")}, open(STATF, "w"))
+print(f"index.html ditulis: {len(recs)} titik, {len(page) // 1024} KB, diperbarui {now:%Y-%m-%d %H:%M} WIB")
