@@ -218,8 +218,36 @@ if KSD and KSD.get("tit"):
 DASH = "https://mikhov20mhsupr.github.io/dashboard-hotspot-tns/"
 
 
+NAMA_GRUP = os.environ.get("TELEGRAM_GRUP", "Peringatan Hotspot TNS").strip().lower()
+
+
+def cari_grup(tok):
+    """Cari nomor grup Telegram yang bernama NAMA_GRUP dari pembaruan bot, lalu simpan di status.json."""
+    STF = os.path.join(HERE, "status.json")
+    st = json.load(open(STF)) if os.path.exists(STF) else {}
+    if st.get("tg_chat"):
+        return str(st["tg_chat"])
+    try:
+        upd = json.loads(urllib.request.urlopen(f"https://api.telegram.org/bot{tok}/getUpdates", timeout=30).read())["result"]
+    except Exception as e:
+        print("Gagal membaca pembaruan bot:", type(e).__name__)
+        return ""
+    for u in reversed(upd):
+        for k in ("my_chat_member", "message", "chat_member"):
+            c = (u.get(k) or {}).get("chat") or {}
+            if c.get("type") in ("group", "supergroup") and (c.get("title") or "").strip().lower() == NAMA_GRUP:
+                st["tg_chat"] = c["id"]
+                json.dump(st, open(STF, "w"))
+                print("Grup Telegram ditemukan dan disimpan.")
+                return str(c["id"])
+    print("Grup Telegram belum ditemukan. Keluarkan lalu masukkan lagi bot ke grup.")
+    return ""
+
+
 def kirim_tg(teks):
     tok, chat = os.environ.get("TELEGRAM_TOKEN", "").strip(), os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    if tok and not chat:
+        chat = cari_grup(tok)
     if not tok or not chat:
         print("Telegram belum disetel, peringatan dilewati.")
         return
@@ -287,5 +315,7 @@ page = txt("login_template.html").replace("/*__USERS__*/{}", json.dumps(users)).
     .replace("__IV__", b64(iv)).replace("__CT__", b64(ct))
 open(os.environ.get("INDEX_OUT", os.path.join(ROOT, "index.html")), "w", encoding="utf-8").write(page)
 open(CACHEF, "wb").write(enc(json.dumps(semua, separators=(",", ":")).encode()))
-json.dump({"ditulis": now.isoformat(timespec="minutes")}, open(STATF, "w"))
+stat = json.load(open(STATF)) if os.path.exists(STATF) else {}
+stat["ditulis"] = now.isoformat(timespec="minutes")
+json.dump(stat, open(STATF, "w"))
 print(f"index.html ditulis: {len(recs)} titik, {len(page) // 1024} KB, diperbarui {now:%Y-%m-%d %H:%M} WIB")
