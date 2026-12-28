@@ -8,6 +8,9 @@ on:
       penuh:
         description: "Ambil ulang seluruh tahun (ya/tidak)"
         default: "tidak"
+      uji_telegram:
+        description: "Kirim pesan uji ke grup Telegram (ya/tidak)"
+        default: "tidak"
 permissions:
   contents: write
 concurrency:
@@ -27,9 +30,14 @@ jobs:
       - name: Ambil SiPongi dan bangun dashboard
         env:
           KUNCI_KONTEN: ${{ secrets.KUNCI_KONTEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           if [ -z "$KUNCI_KONTEN" ]; then echo "Rahasia KUNCI_KONTEN belum diisi"; exit 1; fi
-          if [ "${{ github.event.inputs.penuh }}" = "ya" ]; then python sinkron/sinkron.py --penuh --paksa; else python sinkron/sinkron.py; fi
+          OPSI=""
+          if [ "${{ github.event.inputs.penuh }}" = "ya" ]; then OPSI="--penuh --paksa"; fi
+          if [ "${{ github.event.inputs.uji_telegram }}" = "ya" ]; then OPSI="$OPSI --uji-telegram"; fi
+          python sinkron/sinkron.py $OPSI
       - name: Simpan ke repositori
         run: |
           git config user.name "sinkron-sipongi"
