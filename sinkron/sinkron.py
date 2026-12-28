@@ -9,7 +9,11 @@ Langkah:
 
 Kunci konten dibaca dari variabel lingkungan KUNCI_KONTEN (base64, rahasia GitHub)
 atau dari berkas yang ditunjuk KUNCI_FILE.
-Pilihan: --penuh (ambil ulang seluruh tahun), --paksa (tulis index.html walau data sama).
+Pilihan: --penuh (ambil ulang seluruh tahun), --paksa (tulis index.html walau data sama),
+--uji-telegram (kirim pesan uji berisi 3 titik terakhir ke grup Telegram).
+
+Peringatan Telegram: bila rahasia TELEGRAM_TOKEN dan TELEGRAM_CHAT_ID terisi, setiap titik baru
+di dalam kawasan (umur paling lama 2 hari) dikirim ke grup Telegram.
 """
 import base64, datetime as dt, gzip, hashlib, io, json, os, secrets, sys, time, urllib.parse, urllib.request, zipfile
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -209,6 +213,55 @@ if KSD and KSD.get("tit"):
     KSD["det"] = {"diambil": _det.get("diambil"), "day": _det["day"],
                   "ov": {f"{x[0]}|{x[1]}": x[5] for x in _det["tit"] if x[5]},
                   "tl": {f"{x[0]}|{x[1]}": x[3] for x in _det["tit"]}}
+
+# ---------- peringatan Telegram ----------
+DASH = "https://mikhov20mhsupr.github.io/dashboard-hotspot-tns/"
+
+
+def kirim_tg(teks):
+    tok, chat = os.environ.get("TELEGRAM_TOKEN", "").strip(), os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    if not tok or not chat:
+        print("Telegram belum disetel, peringatan dilewati.")
+        return
+    for i in range(0, len(teks), 3800):
+        body = urllib.parse.urlencode({"chat_id": chat, "text": teks[i:i + 3800], "disable_web_page_preview": "true"}).encode()
+        try:
+            urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{tok}/sendMessage", data=body), timeout=30).read()
+        except Exception as e:
+            print("Gagal mengirim Telegram:", type(e).__name__)
+
+
+def baris_titik(j):
+    w, sumber, conf, lat, lon, kab, kec, desa = semua[j]
+    r, e = recs[j], ext[j]
+    return (f"{w[8:10]}/{w[5:7]} {w[11:16]} WIB | {sumber.replace('NASA-', '')} | {(conf or '-').capitalize()}\n"
+            f"Resor {dims['resor'][r[4]]}, {dims['sptn'][r[5]]} | {dims['zona'][r[6]]}\n"
+            f"Desa {dims['desa'][r[9]]}, Kec. {dims['kec'][r[8]]}\n"
+            f"Pos terdekat: {dims['pos'][e[0]]} ({e[1]} km)\n"
+            f"https://maps.google.com/?q={lat},{lon}")
+
+
+def pesan(judul, idxs):
+    isi = [judul, ""]
+    for n, j in enumerate(idxs[:25], 1):
+        isi += [f"{n}. " + baris_titik(j), ""]
+    if len(idxs) > 25:
+        isi.append(f"...dan {len(idxs) - 25} titik lain. Lihat dashboard.")
+    isi.append(f"Sumber: SiPongi KLHK. Dashboard: {DASH}")
+    return "\n".join(isi)
+
+
+kunci = lambda x: (x[0], x[1], x[3], x[4])
+if "--uji-telegram" in sys.argv:
+    kirim_tg(pesan("[UJI] Peringatan titik panas TN Sebangau. Ini pesan uji, 3 titik terakhir:", list(range(len(semua)))[-3:][::-1]))
+elif lama and "--penuh" not in sys.argv:
+    sudah = {kunci(x) for x in lama}
+    batas_umur = (dt.datetime.now(WIB) - dt.timedelta(days=2)).strftime("%Y-%m-%d %H:%M")
+    jj = [j for j, x in enumerate(semua) if kunci(x) not in sudah and x[0] >= batas_umur]
+    if jj:
+        jj.sort(key=lambda j: semua[j][0], reverse=True)
+        kirim_tg(pesan(f"PERINGATAN: {len(jj)} titik panas baru di TN Sebangau", jj))
+        print(f"Peringatan Telegram: {len(jj)} titik baru")
 
 STATF = os.path.join(HERE, "status.json")
 stat = json.load(open(STATF)) if os.path.exists(STATF) else {}
