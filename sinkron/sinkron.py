@@ -10,7 +10,8 @@ Langkah:
 Kunci konten dibaca dari variabel lingkungan KUNCI_KONTEN (base64, rahasia GitHub)
 atau dari berkas yang ditunjuk KUNCI_FILE.
 Pilihan: --penuh (ambil ulang seluruh tahun), --paksa (tulis index.html walau data sama),
---uji-telegram (kirim pesan uji berisi 3 titik terakhir ke grup Telegram).
+--uji-telegram (kirim pesan uji berisi 3 titik terakhir ke grup Telegram),
+--ringkasan (kirim ringkasan prioritas groundcheck sekarang; otomatis pada sinkron pukul 07 WIB).
 
 Peringatan Telegram: bila rahasia TELEGRAM_TOKEN dan TELEGRAM_CHAT_ID terisi, setiap titik baru
 di dalam kawasan (umur paling lama 2 hari) dikirim ke grup Telegram.
@@ -303,6 +304,47 @@ elif lama and "--penuh" not in sys.argv:
         jj.sort(key=lambda j: semua[j][0], reverse=True)
         kirim_tg(pesan(f"PERINGATAN: {len(jj)} titik panas baru di TN Sebangau", jj))
         print(f"Peringatan Telegram: {len(jj)} titik baru")
+
+# ---------- ringkasan pagi: prioritas groundcheck 7 hari terakhir ----------
+def prioritas(hari=7):
+    batas = (dt.datetime.now(WIB) - dt.timedelta(days=hari)).strftime("%Y-%m-%d")
+    g = {}
+    for j, x in enumerate(semua):
+        if x[0][:10] >= batas:
+            g.setdefault((int(x[3] // 0.009), int(x[4] // 0.009)), []).append(j)
+    out = []
+    for L in g.values():
+        tg = {semua[j][0][:10] for j in L}
+        if len(tg) < 2:
+            continue
+        lat = sum(semua[j][3] for j in L) / len(L); lon = sum(semua[j][4] for j in L) / len(L)
+        jb = min(L, key=lambda j: ext[j][1])
+        out.append(dict(n=len(L), hari=len(tg), awal=min(tg), akhir=max(tg), lat=lat, lon=lon, r=recs[jb], e=ext[jb],
+                        lapor=any(ext[j][2] for j in L)))
+    out.sort(key=lambda o: (o["akhir"], o["hari"], -o["e"][1]), reverse=True)
+    return out
+
+
+jam = dt.datetime.now(WIB).hour
+if "--ringkasan" in sys.argv or (7 <= jam <= 9 and "--uji-telegram" not in sys.argv and "--penuh" not in sys.argv):
+    P = prioritas()
+    if P:
+        tgl = lambda d: f"{d[8:10]}/{d[5:7]}"
+        isi = [f"RINGKASAN PAGI {dt.datetime.now(WIB):%d/%m/%Y}: {len(P)} lokasi prioritas groundcheck TN Sebangau",
+               "(titik panas berulang 2 hari atau lebih dalam 7 hari terakhir, petak 1 x 1 km)", ""]
+        for k, o in enumerate(P[:15], 1):
+            r, e = o["r"], o["e"]
+            isi += [f"{k}. Resor {dims['resor'][r[4]]}, Desa {dims['desa'][r[9]]} | {dims['zona'][r[6]]}",
+                    f"{o['hari']} hari, {o['n']} titik ({tgl(o['awal'])} s.d. {tgl(o['akhir'])}) | Laporan KSDAE: {'sudah' if o['lapor'] else 'BELUM'}",
+                    f"Pos terdekat: {dims['pos'][e[0]]} ({e[1]} km)",
+                    f"https://maps.google.com/?q={o['lat']:.5f},{o['lon']:.5f}", ""]
+        if len(P) > 15:
+            isi.append(f"...dan {len(P) - 15} lokasi lain. Lihat panel Prioritas groundcheck di dashboard.")
+        isi.append(f"Dashboard: {DASH}")
+        kirim_tg("\n".join(isi))
+        print(f"Ringkasan pagi: {len(P)} lokasi prioritas")
+    else:
+        print("Ringkasan pagi: tidak ada lokasi prioritas 7 hari terakhir")
 
 STATF = os.path.join(HERE, "status.json")
 stat = json.load(open(STATF)) if os.path.exists(STATF) else {}
