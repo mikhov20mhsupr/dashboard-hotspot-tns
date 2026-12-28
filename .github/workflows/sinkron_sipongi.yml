@@ -1,8 +1,8 @@
 name: sinkron-sipongi
-# Ambil titik panas SiPongi setiap 3 jam, potong ke batas TN Sebangau, perbarui dashboard.
+# Ambil titik panas SiPongi setiap 3 jam (menit ke-7 UTC), potong ke batas TN Sebangau, perbarui dashboard.
 on:
   schedule:
-    - cron: "17 */3 * * *"
+    - cron: "7 */3 * * *"
   workflow_dispatch:
     inputs:
       penuh:
