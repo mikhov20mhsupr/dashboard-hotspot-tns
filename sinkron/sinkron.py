@@ -359,7 +359,8 @@ data = {"start": start.isoformat(), "dims": dims, "recs": recs, "ext": ext, "pol
         "area": {k: round(v, 1) for k, v in area.items()}, "source": "SiPongi", "ksdae": KSD,
         "burn": json.loads(txt("luas_terbakar.json")),
         "banding": json.loads(txt("pembanding.json")) if "pembanding.json" in Z.namelist() else None,
-        "pustaka": json.loads(txt("pustaka.json")) if "pustaka.json" in Z.namelist() else None, "built": now.isoformat(timespec="minutes")}
+        "pustaka": json.loads(txt("pustaka.json")) if "pustaka.json" in Z.namelist() else None,
+        "smart": json.loads(txt("smart.json")) if "smart.json" in Z.namelist() else None, "built": now.isoformat(timespec="minutes")}
 html = txt("template.html").replace("/*__DATA__*/null", json.dumps(data, separators=(",", ":"))).replace("/*__CSV_URL__*/", "")
 if os.environ.get("POLOS_OUT"):
     open(os.environ["POLOS_OUT"], "w", encoding="utf-8").write(html)
