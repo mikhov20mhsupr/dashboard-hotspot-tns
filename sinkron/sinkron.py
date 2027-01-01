@@ -3,13 +3,14 @@
 Langkah:
  1. buka bahan.enc (template, data KSDAE, luas terbakar, batas resor, zonasi, pos jaga)
  2. ambil titik panas Kalimantan Tengah dari SiPongi (satelit NASA MODIS, SNPP, NOAA20, NOAA21)
-    untuk 10 hari terakhir (seluruh tahun bila belum ada simpanan), simpan yang masuk batas resor TNS
+    untuk 10 hari terakhir (sejak TAHUN_AWAL bila belum ada simpanan), simpan yang masuk batas resor TNS.
+    Titik semua tahun sejak TAHUN_AWAL tetap disimpan; tahun baru ditambahkan sendiri saat kalender berganti
  3. isi resor, SPTN, zona, pos/kantor resor terdekat, jarak, status laporan KSDAE
  4. bangun dashboard lalu enkripsi menjadi index.html
 
 Kunci konten dibaca dari variabel lingkungan KUNCI_KONTEN (base64, rahasia GitHub)
 atau dari berkas yang ditunjuk KUNCI_FILE.
-Pilihan: --penuh (ambil ulang seluruh tahun), --paksa (tulis index.html walau data sama),
+Pilihan: --penuh (ambil ulang sejak 1 Januari tahun berjalan), --paksa (tulis index.html walau data sama),
 --uji-telegram (kirim pesan uji berisi 3 titik terakhir ke grup Telegram),
 --ringkasan (kirim ringkasan prioritas groundcheck sekarang; otomatis pada sinkron pukul 07 WIB).
 
@@ -23,8 +24,9 @@ from shapely.prepared import prep
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-TAHUN = int(os.environ.get("TAHUN", "2026"))
 WIB = dt.timezone(dt.timedelta(hours=7))
+TAHUN_AWAL = 2026  # tahun pertama yang disimpan di dashboard
+TAHUN = int(os.environ.get("TAHUN") or dt.datetime.now(WIB).year)  # tahun berjalan
 API = "https://opsroom.sipongidata.my.id/api/opsroom/indoHotspot"
 SAT = ["NASA-MODIS", "NASA-SNPP", "NASA-NOAA20", "NASA-NOAA21"]
 PROV_KALTENG = "13"
@@ -80,7 +82,9 @@ CACHEF = os.path.join(HERE, "hotspot.enc")
 lama = json.loads(dec(open(CACHEF, "rb").read())) if os.path.exists(CACHEF) else []
 hari_ini = dt.datetime.now(WIB).date()
 akhir = min(hari_ini, dt.date(TAHUN, 12, 31))
-awal = dt.date(TAHUN, 1, 1) if (not lama or "--penuh" in sys.argv) else max(dt.date(TAHUN, 1, 1), akhir - dt.timedelta(10))
+mundur = akhir - dt.timedelta(10)  # boleh melewati pergantian tahun supaya akhir Desember tetap lengkap
+awal = dt.date(TAHUN_AWAL, 1, 1) if not lama else min(dt.date(TAHUN, 1, 1), mundur) if "--penuh" in sys.argv else mundur
+awal = max(awal, dt.date(TAHUN_AWAL, 1, 1))
 baru, d = [], awal
 while d <= akhir:
     e = min(d + dt.timedelta(6), akhir)
@@ -90,7 +94,7 @@ while d <= akhir:
             continue
         p = f["properties"]
         t = dt.datetime.strptime(p["date_hotspot_ori"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc).astimezone(WIB)
-        if t.year != TAHUN:
+        if not TAHUN_AWAL <= t.year <= TAHUN:
             continue
         baru.append([t.strftime("%Y-%m-%d %H:%M"), p["sumber"], (p.get("confidence_level") or "").lower(),
                      round(lat, 5), round(lon, 5), p.get("kabkota") or "", p.get("kecamatan") or "", p.get("desa") or ""])
@@ -105,7 +109,7 @@ berubah = json.dumps(semua) != json.dumps(sorted(lama, key=lambda x: (x[0], x[1]
 print(f"SiPongi {awal}..{akhir}: {len(baru)} titik baru diambil, total {len(semua)} titik di TNS, berubah={berubah}")
 
 # ---------- 3. atribut tambahan ----------
-start = dt.date(TAHUN, 1, 1)
+start = dt.date(TAHUN_AWAL, 1, 1)
 dims = {k: [] for k in ["sat", "conf", "resor", "sptn", "zona", "kab", "kec", "desa", "pos"]}
 
 
@@ -140,6 +144,34 @@ for w, sumber, conf, lat, lon, kab, kec, desa in semua:
                  idx("kab", clean(kab).title().replace("Kota Palangkaraya", "Kota Palangka Raya")),
                  idx("kec", clean(kec)), idx("desa", clean(desa, ("Kelurahan",))), lat, lon])
     ext.append([idx("pos", pos["nama"]), round(km(lat, lon, pos["lat"], pos["lon"]), 1), 1 if lapor else 0, w[11:16]])
+
+
+
+def per_tahun(th):
+    """Titik satu tahun dengan hari dihitung dari 1 Januari tahun itu dan daftar pilihan (dims) sendiri."""
+    dm = {k: [] for k in dims}
+    if th != TAHUN_AWAL:  # semua resor, SPTN dan satelit tetap bisa dipilih walau titiknya masih sedikit
+        for g in GEO["resor"]:
+            for k, v in (("resor", clean(g["resor"], ("Resor",))), ("sptn", clean(g["sptn"]))):
+                if v not in dm[k]:
+                    dm[k].append(v)
+        dm["sat"] = [s.replace("NASA-", "") for s in SAT]
+        dm["conf"] = ["High", "Medium", "Low"]
+
+    def ix(k, i):
+        v = dims[k][i]
+        if v not in dm[k]:
+            dm[k].append(v)
+        return dm[k].index(v)
+
+    geser, rr, ee = (dt.date(th, 1, 1) - start).days, [], []
+    for x, r, e in zip(semua, recs, ext):
+        if int(x[0][:4]) != th:
+            continue
+        rr.append([r[0] - geser, r[1]] + [ix(k, r[i]) for i, k in enumerate(("sat", "conf", "resor", "sptn", "zona", "kab", "kec", "desa"), 2)] + r[10:])
+        ee.append([ix("pos", e[0])] + e[1:])
+    return {"start": f"{th}-01-01", "dims": dm, "recs": rr, "ext": ee}
+
 
 # ---------- 4. bangun dashboard (sama dengan build.py di laptop) ----------
 def dp(pts, eps):
@@ -355,7 +387,9 @@ if not (berubah or "--paksa" in sys.argv or heartbeat or not os.path.exists(CACH
     print("Tidak ada titik baru. index.html tidak diubah.")
     sys.exit(0)
 
-data = {"start": start.isoformat(), "dims": dims, "recs": recs, "ext": ext, "polys": polys,
+hs = {str(th): per_tahun(th) for th in range(TAHUN_AWAL, TAHUN + 1)}
+print("Titik per tahun:", {th: len(h["recs"]) for th, h in hs.items()})
+data = {"hs": hs, "burnTh": 2026, "polys": polys,
         "area": {k: round(v, 1) for k, v in area.items()}, "source": "SiPongi", "ksdae": KSD,
         "burn": json.loads(txt("luas_terbakar.json")),
         "banding": json.loads(txt("pembanding.json")) if "pembanding.json" in Z.namelist() else None,
